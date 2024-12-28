@@ -1,12 +1,41 @@
 use crate::utils::{dirs, help, resolve::VERSION, tmpl};
 use anyhow::{bail, Context, Result};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_yaml::Mapping;
 use std::fs;
 use sysproxy::Sysproxy;
+use regex::Regex;
+use chrono::{Local, Duration, DateTime};
+use tera::{Tera, Result as TeraResult, Context as TeraContext, Error, Value};
 
 use super::Config;
+
+
+// 自定义过滤器：计算前 N 天的日期
+fn days_ago(value: &Value, args: &std::collections::HashMap<String, Value>) -> TeraResult<Value> {
+    let n_days: i64 = match args.get("n_days") {
+        Some(val) => match val {
+            Value::Number(num) => num.as_i64().ok_or_else(|| Error::msg("Argument 'n_days' must be an integer"))?,
+            Value::String(s) => s.parse::<i64>().map_err(|_| Error::msg("Argument 'n_days' must be an integer"))?,
+            _ => return Err(Error::msg("Argument 'n_days' must be an integer")),
+        },
+        None => return Err(Error::msg("Missing required argument 'n_days'")),
+    };
+    println!("n_days: {}", n_days);
+    let dt: DateTime<Local> = match value {
+        Value::String(s) => {
+            DateTime::parse_from_rfc3339(s)
+                .map(|dt| dt.with_timezone(&Local))
+                .map_err(|e| Error::msg(format!("Failed to parse datetime: {}", e)))?
+        },
+        Value::Null => Local::now(),
+        _ => return Err(Error::msg("Value must be a string representation of a DateTime")),
+    };    
+    let n_days_ago = dt - Duration::days(n_days);
+    Ok(Value::String(n_days_ago.to_rfc3339()))
+}
 
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 pub struct PrfItem {
@@ -228,11 +257,22 @@ impl PrfItem {
     /// ## Remote type
     /// create a new item from url
     pub async fn from_url(
-        url: &str,
+        mut url: &str,
         name: Option<String>,
         desc: Option<String>,
         option: Option<PrfOption>,
     ) -> Result<PrfItem> {
+        let re = Regex::new(r"[{]{2}(.+)[}]{2}").unwrap();
+        let mut new_url: String = "".to_string();
+        if re.is_match(url) {
+            let mut tera = Tera::default();
+            tera.register_filter("days_ago", days_ago);
+
+            let context:TeraContext = TeraContext::new();
+            new_url= tera.render_str(url, &context)?;
+            url = new_url.as_str();
+        }
+        println!("url: {}#", url);
         let opt_ref = option.as_ref();
         let with_proxy = opt_ref.is_some_and(|o| o.with_proxy.unwrap_or(false));
         let self_proxy = opt_ref.is_some_and(|o| o.self_proxy.unwrap_or(false));
@@ -288,12 +328,47 @@ impl PrfItem {
             None => "clash-verge/unknown".to_string(),
         };
 
+        let header_parts: Vec<String> = new_url.split(';').map(|s| s.to_string()).collect();
+        if header_parts.len() > 1 {
+            // 第一个元素
+            url = header_parts[0].as_str().trim();
+            // 除第一个元素外的所有元素
+            let other_parts: Vec<String> = header_parts[1..].to_vec();
+            println!("Other parts: {:?}", other_parts);
+            let mut headers = HeaderMap::new();
+            let mut _accept_invalid_hostnames: bool = false;
+            for part in other_parts {
+                let parts: Vec<String> = part.clone().split(':').map(|s| s.to_string()).collect();
+                if parts.len() == 2 {
+                    let key = parts[0].trim().to_lowercase();
+                    if key == "accept_invalid_hostname" {
+                        _accept_invalid_hostnames = parts[1].trim().parse().unwrap_or(false);
+                        continue;
+                    }
+                    let key1: HeaderName = key.parse().unwrap();
+                    let value1: HeaderValue = parts[1].trim().parse().unwrap();
+                    headers.insert(key1, value1);
+                }
+            }
+            println!("_accept_invalid_hostnames: {} Headers: {:?}",_accept_invalid_hostnames,  headers.keys());
+            builder = builder.default_headers(headers);
+            builder = builder.danger_accept_invalid_hostnames(  _accept_invalid_hostnames);
+        }
         builder = builder.danger_accept_invalid_certs(accept_invalid_certs);
         builder = builder.user_agent(user_agent.unwrap_or(version));
-
-        let resp = builder.build()?.get(url).send().await?;
-
+        println!("fetching remote profile: #{url}###");
+        log::info!(target: "app", "fetching remote profile: {url}");
+        let resp_result = builder.build()?.get(url).send().await;
+        if let Err(e) = resp_result {            
+            println!("failed to fetch remote profile: {:?}", e);
+            log::error!(target: "app", "failed to fetch remote profile: {:?}", e);
+            bail!("failed to fetch remote profile: {e}");
+        }
+        let resp =  resp_result?;
         let status_code = resp.status();
+        println!("resp -> {status_code}");
+        log::info!(target: "app", "resp: {status_code}");
+        
         if !StatusCode::is_success(&status_code) {
             bail!("failed to fetch remote profile with status {status_code}")
         }
