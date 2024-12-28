@@ -247,16 +247,20 @@ impl NetworkManager {
         .await
         {
             Ok(res) => res?,
-            Err(_) => {
-                self.record_connection_error(&format!("Request interrupted: {}", url))
-                    .await;
+            Err(e) => {
+                self.record_connection_error(&format!(
+                    "Request interrupted: {} by: {}",
+                    url,
+                    &e.to_string()
+                ))
+                .await;
                 return Err(anyhow::anyhow!(
-                    "Request interrupted after {}s",
-                    timeout_duration.as_secs()
+                    "Request interrupted after {}s by: {}",
+                    timeout_duration.as_secs(),
+                    &e.to_string()
                 ));
             }
         };
-
         Ok(response)
     }
 }
