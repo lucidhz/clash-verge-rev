@@ -4,9 +4,42 @@ use crate::utils::{
     tmpl,
 };
 use anyhow::{bail, Context, Result};
+use chrono::{DateTime, Local};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Mapping;
 use std::{fs, time::Duration};
+use tera::{Context as TeraContext, Error, Result as TeraResult, Tera, Value};
+
+// 自定义过滤器：计算前 N 天的日期
+fn days_ago(value: &Value, args: &std::collections::HashMap<String, Value>) -> TeraResult<Value> {
+    let n_days: i64 = match args.get("n_days") {
+        Some(val) => match val {
+            Value::Number(num) => num
+                .as_i64()
+                .ok_or_else(|| Error::msg("Argument 'n_days' must be an integer"))?,
+            Value::String(s) => s
+                .parse::<i64>()
+                .map_err(|_| Error::msg("Argument 'n_days' must be an integer"))?,
+            _ => return Err(Error::msg("Argument 'n_days' must be an integer")),
+        },
+        None => return Err(Error::msg("Missing required argument 'n_days'")),
+    };
+    println!("n_days: {}", n_days);
+    let dt: DateTime<Local> = match value {
+        Value::String(s) => DateTime::parse_from_rfc3339(s)
+            .map(|dt| dt.with_timezone(&Local))
+            .map_err(|e| Error::msg(format!("Failed to parse datetime: {}", e)))?,
+        Value::Null => Local::now(),
+        _ => {
+            return Err(Error::msg(
+                "Value must be a string representation of a DateTime",
+            ))
+        }
+    };
+    let n_days_ago = dt - chrono::Duration::days(n_days);
+    Ok(Value::String(n_days_ago.to_rfc3339()))
+}
 
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 pub struct PrfItem {
@@ -236,11 +269,22 @@ impl PrfItem {
     /// ## Remote type
     /// create a new item from url
     pub async fn from_url(
-        url: &str,
+        mut url: &str,
         name: Option<String>,
         desc: Option<String>,
         option: Option<PrfOption>,
     ) -> Result<PrfItem> {
+        let re = Regex::new(r"[{]{2}(.+)[}]{2}").unwrap();
+        let new_url: String;
+        if re.is_match(url) {
+            let mut tera = Tera::default();
+            tera.register_filter("days_ago", days_ago);
+
+            let context: TeraContext = TeraContext::new();
+            new_url = tera.render_str(url, &context)?;
+            url = new_url.as_str();
+        }
+        println!("url: {}#", url);
         let opt_ref = option.as_ref();
         let with_proxy = opt_ref.is_some_and(|o| o.with_proxy.unwrap_or(false));
         let self_proxy = opt_ref.is_some_and(|o| o.self_proxy.unwrap_or(false));
@@ -283,6 +327,9 @@ impl PrfItem {
         };
 
         let status_code = resp.status();
+        println!("resp -> {status_code}");
+        log::info!(target: "app", "resp: {status_code}");
+
         if !status_code.is_success() {
             bail!("failed to fetch remote profile with status {status_code}")
         }

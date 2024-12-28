@@ -30,7 +30,7 @@ async fn init_log() -> Result<()> {
         return Ok(());
     }
 
-    let local_time = Local::now().format("%Y-%m-%d-%H%M").to_string();
+    let local_time = Local::now().format("%Y-%m-%d").to_string();
     let log_file = format!("{local_time}.log");
     let log_file = log_dir.join(log_file);
 
