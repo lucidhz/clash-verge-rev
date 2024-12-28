@@ -175,8 +175,21 @@ macro_rules! wrap_err {
         match $stat {
             Ok(a) => Ok(a),
             Err(err) => {
+                println!("{err}");
                 log::error!(target: "app", "{}", err.to_string());
                 Err(format!("{}", err.to_string()))
+            }
+        }
+    };
+}
+
+#[macro_export]
+macro_rules! wrap_err2 {
+    ($stat: expr) => {
+        match $stat {
+            Ok(a) => Ok(a),
+            Err(err) => {
+                
             }
         }
     };

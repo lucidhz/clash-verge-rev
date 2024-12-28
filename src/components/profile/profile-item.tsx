@@ -206,6 +206,7 @@ export const ProfileItem = (props: Props) => {
       mutate("getProfiles");
     } catch (err: any) {
       const errmsg = err?.message || err.toString();
+      console.log(errmsg);
       Notice.error(
         errmsg.replace(/error sending request for url (\S+?): /, ""),
       );
