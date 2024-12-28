@@ -7,11 +7,42 @@ use crate::{
     },
 };
 use anyhow::{Context as _, Result, bail};
+use chrono::{DateTime, Local};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Mapping;
 use smartstring::alias::String;
 use std::time::Duration;
+use tera::{Context as TeraContext, Error, Result as TeraResult, Tera, Value};
 use tokio::fs;
+
+// 自定义过滤器：计算前 N 天的日期
+fn days_ago(value: &Value, args: &std::collections::HashMap<std::string::String, Value>) -> TeraResult<Value> {
+    let n_days: i64 = match args.get("n_days") {
+        Some(val) => match val {
+            Value::Number(num) => num
+                .as_i64()
+                .ok_or_else(|| Error::msg("Argument 'n_days' must be an integer"))?,
+            Value::String(s) => s
+                .parse::<i64>()
+                .map_err(|_| Error::msg("Argument 'n_days' must be an integer"))?,
+            _ => return Err(Error::msg("Argument 'n_days' must be an integer")),
+        },
+        None => return Err(Error::msg("Missing required argument 'n_days'")),
+    };
+    println!("n_days: {}", n_days);
+    let dt: DateTime<Local> = match value {
+        Value::String(s) => DateTime::parse_from_rfc3339(s)
+            .map(|dt| dt.with_timezone(&Local))
+            .map_err(|e| Error::msg(format!("Failed to parse datetime: {}", e)))?,
+        Value::Null => Local::now(),
+        _ => {
+            return Err(Error::msg("Value must be a string representation of a DateTime"));
+        }
+    };
+    let n_days_ago = dt - chrono::Duration::days(n_days);
+    Ok(Value::String(n_days_ago.to_rfc3339()))
+}
 
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 pub struct PrfItem {
@@ -248,14 +279,40 @@ impl PrfItem {
         })
     }
 
+    // render url templates or return original string (always returns owned String, not Option)
+    fn render_template_or_passthrough(url: &str) -> Result<String> {
+        let re = Regex::new(r"[{]{2}(.+)[}]{2}").context("failed to compile template regex")?;
+        if !re.is_match(url) {
+            return Ok(url.to_string().into());
+        }
+
+        let mut tera = Tera::default();
+        tera.register_filter(
+            "days_ago",
+            |value: &Value, args: &std::collections::HashMap<std::string::String, Value>| days_ago(value, args),
+        );
+        let context: TeraContext = TeraContext::new();
+        let rendered = tera
+            .render_str(url, &context)
+            .context("failed to render url template")?;
+        Ok(rendered.into())
+    }
+
     /// ## Remote type
     /// create a new item from url
     pub async fn from_url(
-        url: &str,
+        mut url: &str,
         name: Option<&String>,
         desc: Option<&String>,
         option: Option<&PrfOption>,
     ) -> Result<Self> {
+        // always get an owned URL string (rendered if template present, otherwise original)
+        let url_owned = Self::render_template_or_passthrough(url)?;
+        // create a borrowed &str that points into the owned string; keep url_owned in scope
+        url = url_owned.as_str();
+
+        println!("url: {}#", url);
+
         let with_proxy = option.is_some_and(|o| o.with_proxy.unwrap_or(false));
         let self_proxy = option.is_some_and(|o| o.self_proxy.unwrap_or(false));
         let accept_invalid_certs = option.is_some_and(|o| o.danger_accept_invalid_certs.unwrap_or(false));
