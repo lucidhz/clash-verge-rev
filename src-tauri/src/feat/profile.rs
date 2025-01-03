@@ -152,7 +152,7 @@ async fn perform_profile_update(
 
     let mut last_err;
 
-    match PrfItem::from_url(url, None, None, merged_opt.as_ref()).await {
+    match PrfItem::from_url_or_local(url, None, None, merged_opt.as_ref()).await {
         Ok(mut item) => {
             logging!(info, Type::Config, "[订阅更新] 更新订阅配置成功");
             profiles_draft_update_item_safe(uid, &mut item).await?;
@@ -171,7 +171,7 @@ async fn perform_profile_update(
     merged_opt.get_or_insert_with(PrfOption::default).self_proxy = Some(true);
     merged_opt.get_or_insert_with(PrfOption::default).with_proxy = Some(false);
 
-    match PrfItem::from_url(url, None, None, merged_opt.as_ref()).await {
+    match PrfItem::from_url_or_local(url, None, None, merged_opt.as_ref()).await {
         Ok(mut item) => {
             logging!(
                 info,
@@ -196,7 +196,7 @@ async fn perform_profile_update(
     merged_opt.get_or_insert_with(PrfOption::default).self_proxy = Some(false);
     merged_opt.get_or_insert_with(PrfOption::default).with_proxy = Some(true);
 
-    match PrfItem::from_url(url, None, None, merged_opt.as_ref()).await {
+    match PrfItem::from_url_or_local(url, None, None, merged_opt.as_ref()).await {
         Ok(mut item) => {
             logging!(
                 info,

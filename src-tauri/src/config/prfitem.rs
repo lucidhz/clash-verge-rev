@@ -12,6 +12,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Mapping;
 use smartstring::alias::String;
+use std::path::Path;
 use std::time::Duration;
 use tera::{Context as TeraContext, Error, Result as TeraResult, Tera, Value};
 use tokio::fs;
@@ -289,7 +290,7 @@ impl PrfItem {
     fn render_template_or_passthrough(url: &str) -> Result<String> {
         let re = Regex::new(r"[{]{2}(.+)[}]{2}").context("failed to compile template regex")?;
         if !re.is_match(url) {
-            return Ok(url.to_string().into());
+            return Ok(url.into());
         }
 
         let mut tera = Tera::default();
@@ -306,6 +307,46 @@ impl PrfItem {
         Ok(rendered.into())
     }
 
+    pub async fn read_file_to_option_string(file_path: &str) -> Option<String> {
+        let path = Path::new(file_path);
+        if path.exists() {
+            match fs::read_to_string(path).await {
+                Ok(content) => Some(content.into()),
+                Err(_) => None,
+            }
+        } else {
+            None
+        }
+    }
+    // helper: handle non-http url by treating it as a local file and adapting result to "remote"
+    async fn from_local_fallback(
+        url: &str,
+        name: Option<&String>,
+        desc: Option<&String>,
+        option: Option<&PrfOption>,
+    ) -> Result<Self> {
+        let name_owned = name.map(|s| s.to_owned()).unwrap_or_else(|| url.into());
+        let desc_owned = desc.map(|s| s.to_owned()).unwrap_or_default();
+        let file_data = Self::read_file_to_option_string(url).await;
+        let mut item = Self::from_local(name_owned, desc_owned, file_data, option).await?;
+        item.itype = Some("remote".into());
+        item.url = Some(url.into());
+        Ok(item)
+    }
+
+    pub async fn from_url_or_local(
+        url: &str,
+        name: Option<&String>,
+        desc: Option<&String>,
+        option: Option<&PrfOption>,
+    ) -> Result<Self> {
+        if url.starts_with("http://") || url.starts_with("https://") {
+            Self::from_url(url, name, desc, option).await
+        } else {
+            Self::from_local_fallback(url, name, desc, option).await
+        }
+    }
+
     /// ## Remote type
     /// create a new item from url
     pub async fn from_url(
@@ -314,6 +355,9 @@ impl PrfItem {
         desc: Option<&String>,
         option: Option<&PrfOption>,
     ) -> Result<Self> {
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return Self::from_local_fallback(url, name, desc, option).await;
+        }
         // always get an owned URL string (rendered if template present, otherwise original)
         let url_owned = Self::render_template_or_passthrough(url)?;
         // create a borrowed &str that points into the owned string; keep url_owned in scope
