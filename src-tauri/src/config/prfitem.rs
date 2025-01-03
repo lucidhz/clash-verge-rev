@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_yaml::Mapping;
 use std::fs;
 use sysproxy::Sysproxy;
+use std::path::Path;
 use regex::Regex;
 use chrono::{Local, Duration, DateTime};
 use tera::{Tera, Result as TeraResult, Context as TeraContext, Error, Value};
@@ -172,9 +173,10 @@ impl PrfItem {
                     bail!("url should not be null");
                 }
                 let url = item.url.as_ref().unwrap().as_str();
+                print!("url:{}", url);
                 let name = item.name;
-                let desc = item.desc;
-                PrfItem::from_url(url, name, desc, item.option).await
+                let desc = item.desc.or(url.split('/').last().map(|s| s.to_string()));
+                PrfItem::from_url_or_local(url, name, desc, item.option).await
             }
             "local" => {
                 let name = item.name.unwrap_or("Local File".into());
@@ -182,6 +184,18 @@ impl PrfItem {
                 PrfItem::from_local(name, desc, file_data, item.option)
             }
             typ => bail!("invalid profile item type \"{typ}\""),
+        }
+    }
+
+    pub fn read_file_to_option_string(file_path: &str) -> Option<String> {
+        let path = Path::new(file_path);
+        if path.exists() {
+            match fs::read_to_string(path) {
+                Ok(content) => Some(content),
+                Err(_) => None,
+            }
+        } else {
+           None
         }
     }
 
@@ -252,6 +266,28 @@ impl PrfItem {
             updated: Some(chrono::Local::now().timestamp() as usize),
             file_data: Some(file_data.unwrap_or(tmpl::ITEM_LOCAL.into())),
         })
+    }
+    
+    pub async fn from_url_or_local(
+        url: &str,
+        name: Option<String>,
+        desc: Option<String>,
+        option: Option<PrfOption>,
+    ) -> Result<PrfItem> {
+
+        if url.starts_with("http://") || url.starts_with("https://") {
+              PrfItem::from_url(url, name, desc, option).await
+        } else {
+            let name1 = name.unwrap_or(url.into());
+            let desc1 = desc.unwrap_or("".into());
+            let file_data1 =   PrfItem::read_file_to_option_string(url);
+            PrfItem::from_local(name1, desc1, file_data1, option).map(|mut item| {
+            // Modify the returned PrfItem object
+            item.itype = Some("remote".into());
+            item.url = Some(url.into());
+            item // Return the modified item
+        })
+        }
     }
 
     /// ## Remote type

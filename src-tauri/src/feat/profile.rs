@@ -51,7 +51,7 @@ pub async fn update_profile(uid: String, option: Option<PrfOption>) -> Result<()
         Some((url, opt)) => {
             println!("[订阅更新] 开始下载新的订阅内容");
             let merged_opt = PrfOption::merge(opt, option);
-            let item = PrfItem::from_url(&url, None, None, merged_opt).await?;
+            let item = PrfItem::from_url_or_local(&url, None, None, merged_opt).await?;
 
             println!("[订阅更新] 更新订阅配置");
             let profiles = Config::profiles();

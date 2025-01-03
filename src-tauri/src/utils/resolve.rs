@@ -255,7 +255,7 @@ pub async fn resolve_scheme(param: String) -> Result<()> {
                     .to_string();
 
                 create_window();
-                match PrfItem::from_url(url.as_ref(), name, None, None).await {
+                match PrfItem::from_url_or_local(url.as_ref(), name, None, None).await {
                     Ok(item) => {
                         let uid = item.uid.clone().unwrap();
                         let _ = wrap_err!(Config::profiles().data().append_item(item));
