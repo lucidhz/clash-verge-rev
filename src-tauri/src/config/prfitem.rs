@@ -8,6 +8,7 @@ use chrono::{DateTime, Local};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::Mapping;
+use std::path::Path;
 use std::{fs, time::Duration};
 use tera::{Context as TeraContext, Error, Result as TeraResult, Tera, Value};
 
@@ -187,8 +188,8 @@ impl PrfItem {
                     .as_ref()
                     .ok_or_else(|| anyhow::anyhow!("url should not be null"))?;
                 let name = item.name;
-                let desc = item.desc;
-                PrfItem::from_url(url, name, desc, item.option).await
+                let desc = item.desc.or(url.split('/').last().map(|s| s.to_string()));
+                PrfItem::from_url_or_local(url, name, desc, item.option).await
             }
             "local" => {
                 let name = item.name.unwrap_or("Local File".into());
@@ -196,6 +197,18 @@ impl PrfItem {
                 PrfItem::from_local(name, desc, file_data, item.option).await
             }
             typ => bail!("invalid profile item type \"{typ}\""),
+        }
+    }
+
+    pub fn read_file_to_option_string(file_path: &str) -> Option<String> {
+        let path = Path::new(file_path);
+        if path.exists() {
+            match fs::read_to_string(path) {
+                Ok(content) => Some(content),
+                Err(_) => None,
+            }
+        } else {
+            None
         }
     }
 
@@ -266,6 +279,29 @@ impl PrfItem {
         })
     }
 
+    pub async fn from_url_or_local(
+        url: &str,
+        name: Option<String>,
+        desc: Option<String>,
+        option: Option<PrfOption>,
+    ) -> Result<PrfItem> {
+        if url.starts_with("http://") || url.starts_with("https://") {
+            PrfItem::from_url(url, name, desc, option).await
+        } else {
+            let name1 = name.unwrap_or(url.into());
+            let desc1 = desc.unwrap_or("".into());
+            let file_data1 = PrfItem::read_file_to_option_string(url);
+            PrfItem::from_local(name1, desc1, file_data1, option)
+                .await
+                .map(|mut item| {
+                    // Modify the returned PrfItem object
+                    item.itype = Some("remote".into());
+                    item.url = Some(url.into());
+                    item // Return the modified item
+                })
+        }
+    }
+
     /// ## Remote type
     /// create a new item from url
     pub async fn from_url(
@@ -274,6 +310,19 @@ impl PrfItem {
         desc: Option<String>,
         option: Option<PrfOption>,
     ) -> Result<PrfItem> {
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            let name1 = name.unwrap_or(url.into());
+            let desc1 = desc.unwrap_or("".into());
+            let file_data1 = PrfItem::read_file_to_option_string(url);
+            return PrfItem::from_local(name1, desc1, file_data1, option)
+                .await
+                .map(|mut item| {
+                    // Modify the returned PrfItem object
+                    item.itype = Some("remote".into());
+                    item.url = Some(url.into());
+                    item // Return the modified item
+                });
+        }
         let re = Regex::new(r"[{]{2}(.+)[}]{2}").unwrap();
         let new_url: String;
         if re.is_match(url) {

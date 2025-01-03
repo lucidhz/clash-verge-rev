@@ -103,7 +103,7 @@ pub async fn import_profile(url: String, option: Option<PrfOption>) -> CmdResult
     logging!(info, Type::Cmd, true, "[导入订阅] 开始导入: {}", url);
 
     let import_result = tokio::time::timeout(Duration::from_secs(60), async {
-        let item = PrfItem::from_url(&url, None, None, option).await?;
+        let item = PrfItem::from_url_or_local(&url, None, None, option).await?;
         logging!(info, Type::Cmd, true, "[导入订阅] 下载完成，开始保存配置");
 
         let profiles = Config::profiles().await;

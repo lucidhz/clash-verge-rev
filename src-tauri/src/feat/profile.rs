@@ -66,7 +66,7 @@ pub async fn update_profile(
             let merged_opt = PrfOption::merge(opt.clone(), option.clone());
 
             // 尝试使用正常设置更新
-            match PrfItem::from_url(&url, None, None, merged_opt.clone()).await {
+            match PrfItem::from_url_or_local(&url, None, None, merged_opt.clone()).await {
                 Ok(item) => {
                     log::info!(target: "app", "[订阅更新] 更新订阅配置成功");
                     let profiles = Config::profiles().await;
@@ -96,7 +96,7 @@ pub async fn update_profile(
                     fallback_opt.self_proxy = Some(true);
 
                     // 使用Clash代理重试
-                    match PrfItem::from_url(&url, None, None, Some(fallback_opt)).await {
+                    match PrfItem::from_url_or_local(&url, None, None, Some(fallback_opt)).await {
                         Ok(mut item) => {
                             log::info!(target: "app", "[订阅更新] 使用Clash代理更新成功");
 
