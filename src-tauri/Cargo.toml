@@ -60,6 +60,7 @@ dunce = "1.0.5"
 nanoid = "0.4"
 chrono = "0.4.42"
 tera = "1.0"
+sysinfo = { version = "=0.35.2", features = ["network", "system"] }
 boa_engine = "0.21.0"
 once_cell = { version = "1.21.3", features = ["parking_lot"] }
 port_scanner = "0.1.5"
