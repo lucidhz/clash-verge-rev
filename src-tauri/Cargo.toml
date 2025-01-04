@@ -95,6 +95,7 @@ tauri-plugin-window-state = "2.2.1"
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 verge-dev = []
+dev-tools = []
 
 [profile.release]
 panic = "abort"

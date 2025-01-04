@@ -97,7 +97,7 @@ pub fn run() {
     #[cfg(target_os = "linux")]
     std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
 
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, feature = "dev-tools"))]
     let devtools = tauri_plugin_devtools::init();
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
@@ -216,7 +216,7 @@ pub fn run() {
             cmd::entry_lightweight_mode,
         ]);
 
-    #[cfg(debug_assertions)]
+        #[cfg(all(debug_assertions, feature = "dev-tools"))]
     {
         builder = builder.plugin(devtools);
     }
