@@ -10,16 +10,52 @@ use log4rs::{
     append::{console::ConsoleAppender, file::FileAppender},
     config::{Appender, Logger, Root},
     encode::pattern::PatternEncoder,
+    Handle,
 };
 use std::{
     fs::{self, DirEntry},
     path::PathBuf,
     str::FromStr,
+    sync::Mutex,
 };
 use tauri_plugin_shell::ShellExt;
 
+lazy_static::lazy_static! {
+    static ref LOG_HANDLE: Mutex<Option<Handle>> = Mutex::new(None);
+}
+
+pub fn init_logger() -> Result<()> {
+    let mut log_handle = LOG_HANDLE.lock().unwrap();
+    if log_handle.is_some() {
+        print!("init_logger should invoke once, do nothing ...");
+        return Ok(());
+    }
+    print!("init_logger...");
+    log::set_max_level(LevelFilter::Off);
+    let stdout = ConsoleAppender::builder()
+    .encoder(Box::new(PatternEncoder::new("{d} - {l} - {m}{n}")))
+    .build();
+    let config = log4rs::config::Config::builder()
+    .appender(Appender::builder().build("stdout", Box::new(stdout)))
+    .build(Root::builder().appender("stdout").build(log::LevelFilter::Info))?;
+    match log4rs::init_config(config) {
+        Ok(_handle) => {
+             *log_handle = Some(_handle);
+        }
+        Err(e) => {
+            // 打印错误信息
+            eprintln!("Error initializing log4rs: {}", e);
+
+        }
+    }
+
+    Ok(())
+}
+
 /// initialize this instance's log file
-fn init_log() -> Result<()> {
+fn reload_log() -> Result<()> {
+    print!("reload_log...");
+   
     let log_dir = dirs::app_logs_dir()?;
     if !log_dir.exists() {
         let _ = fs::create_dir_all(&log_dir);
@@ -29,6 +65,7 @@ fn init_log() -> Result<()> {
     if log_level == LevelFilter::Off {
         return Ok(());
     }
+    log::set_max_level(LevelFilter::Off);
 
     let local_time = Local::now().format("%Y-%m-%d").to_string();
     let log_file = format!("{}.log", local_time);
@@ -49,19 +86,33 @@ fn init_log() -> Result<()> {
 
     let log_more = log_level == LevelFilter::Trace || log_level == LevelFilter::Debug;
 
-    logger_builder = logger_builder.appenders(["file"]);
+    logger_builder = logger_builder.appenders(["file", "stdout"]);
     if log_more {
-        root_builder = root_builder.appenders(["file"]);
+        root_builder = root_builder.appenders(["file", "stdout"]);
     }
 
-    let (config, _) = log4rs::config::Config::builder()
+    let config = log4rs::config::Config::builder()
         .appender(Appender::builder().build("stdout", Box::new(stdout)))
         .appender(Appender::builder().build("file", Box::new(tofile)))
-        .logger(logger_builder.additive(false).build("app", log_level))
-        .build_lossy(root_builder.build(log_level));
+        .logger(logger_builder.additive(true).build("app", log_level))
+        .build(root_builder.build(log_level))?;
+     print!("{:#?}", config);
 
-    log4rs::init_config(config)?;
+    let mut log_handle = LOG_HANDLE.lock().unwrap();
+    if let Some(handle) = log_handle.take() {
+        handle.set_config(config);
+    } else {
+        match log4rs::init_config(config) {
+            Ok(_handle) => {
+                 *log_handle = Some(_handle);
+            }
+            Err(e) => {
+                // 打印错误信息
+                eprintln!("Error initializing log4rs: {}", e);
 
+            }
+        }
+    }
     Ok(())
 }
 
@@ -254,7 +305,7 @@ fn init_dns_config() -> Result<()> {
 /// before tauri setup
 pub fn init_config() -> Result<()> {
     let _ = dirs::init_portable_flag();
-    let _ = init_log();
+    let _ = reload_log();
     let _ = delete_log();
 
     crate::log_err!(dirs::app_home_dir().map(|app_dir| {
